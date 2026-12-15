@@ -1,0 +1,24 @@
+{
+  "groups": [
+    {
+      "id": "quai-du-bas",
+      "name": "Quai du Bas",
+      "note": "Non-profit",
+      "color": "#4f8cff",
+      "ideas": [
+        {
+          "id": "tischfussball-turnier",
+          "title": "Table football tournament",
+          "notes": "Tischfussball tournament with an entry fee, live video stream and betting on teams. Proceeds go to Quai du Bas.",
+          "created": "2026-12-15"
+        },
+        {
+          "id": "werkstatt-reifenwechsel",
+          "title": "Workshop: tyre change service",
+          "notes": "Werkstatt offers seasonal winter/summer tyre changes and stores the off-season set at QdB. Small fee with a profit share for QdB.",
+          "created": "2026-12-15"
+        }
+      ]
+    }
+  ]
+}

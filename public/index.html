@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Idea Bubbles</title>
+<style>
+  :root {
+    --bg: #f5f6fa; --ink: #1d2230; --muted: #6b7286; --card: #fff; --line: #e3e6ef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14161d; --ink: #e9ecf3; --muted: #9aa1b5; --card: #1d2029; --line: #2d313d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 0 10px; font-size: 20px; }
+  h1 span { color: var(--muted); font-weight: 400; font-size: 14px; margin-left: 8px; }
+  .quick { display: flex; gap: 8px; flex-wrap: wrap; }
+  .quick input, .quick select { padding: 9px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; }
+  .quick input[name=title] { flex: 1 1 260px; }
+  .quick input[name=search] { flex: 0 1 180px; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 999px; padding: 9px 16px; background: #4f8cff; color: #fff; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px dashed var(--line); }
+  button.danger { background: #e5484d; }
+  main { display: flex; flex-wrap: wrap; gap: 28px; padding: 28px 20px 60px; align-items: flex-start; justify-content: center; }
+
+  .group { --c: #4f8cff; position: relative; min-width: 260px; max-width: 640px; padding: 26px 26px 30px;
+    border-radius: 140px; background: color-mix(in srgb, var(--c) 12%, var(--card));
+    border: 2px solid color-mix(in srgb, var(--c) 45%, transparent); text-align: center; }
+  .group-head { cursor: pointer; margin-bottom: 14px; }
+  .group-head h2 { margin: 0; font-size: 19px; color: color-mix(in srgb, var(--c) 70%, var(--ink)); }
+  .group-head small { color: var(--muted); }
+  .ideas { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; align-items: center; }
+  .idea { width: 132px; height: 132px; border-radius: 50%; display: grid; place-items: center; padding: 14px;
+    background: var(--c); color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; text-align: center;
+    box-shadow: 0 6px 16px color-mix(in srgb, var(--c) 35%, transparent); transition: transform .15s;
+    overflow: hidden; word-break: break-word; }
+  .idea:nth-child(3n+2) { width: 116px; height: 116px; }
+  .idea:nth-child(4n+3) { width: 148px; height: 148px; }
+  .idea:hover { transform: scale(1.06); }
+  .idea.add { background: transparent; color: var(--c); border: 2px dashed var(--c); box-shadow: none; width: 64px; height: 64px; font-size: 26px; padding: 0; }
+  .empty { color: var(--muted); padding: 60px; }
+
+  dialog { border: 0; border-radius: 20px; padding: 22px; width: min(460px, 92vw); background: var(--card); color: var(--ink); }
+  dialog::backdrop { background: rgba(10, 12, 20, .45); }
+  dialog h3 { margin: 0 0 12px; }
+  dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  dialog input, dialog textarea, dialog select { width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; }
+  dialog textarea { min-height: 120px; resize: vertical; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  dialog .row .spacer { flex: 1; }
+  dialog .meta { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+    padding: 8px 16px; border-radius: 999px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Idea Bubbles <span id="count"></span></h1>
+  <form class="quick" id="quick">
+    <input name="title" placeholder="New idea… (press Enter)" autocomplete="off" required>
+    <select name="group" id="quickGroup"></select>
+    <button>Add</button>
+    <button type="button" class="ghost" id="newGroup">+ Topic</button>
+    <input name="search" type="search" placeholder="Search" autocomplete="off">
+  </form>
+</header>
+<main id="board"></main>
+
+<dialog id="ideaDlg">
+  <form method="dialog" id="ideaForm">
+    <h3 id="ideaDlgTitle">Idea</h3>
+    <label>Title</label><input name="title" required>
+    <label>Notes</label><textarea name="notes" placeholder="Details, next steps, people to ask…"></textarea>
+    <label>Topic</label><select name="group"></select>
+    <div class="meta" id="ideaMeta"></div>
+    <div class="row">
+      <button type="button" class="danger" id="ideaDelete">Delete</button>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" value="cancel" onclick="this.closest('dialog').close()">Cancel</button>
+      <button value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="groupDlg">
+  <form method="dialog" id="groupForm">
+    <h3 id="groupDlgTitle">Topic</h3>
+    <label>Name</label><input name="name" required>
+    <label>Short note</label><input name="note" placeholder="e.g. Non-profit">
+    <label>Colour</label><input name="color" type="color" value="#4f8cff">
+    <div class="row">
+      <button type="button" class="danger" id="groupDelete">Delete topic</button>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" onclick="this.closest('dialog').close()">Cancel</button>
+      <button value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast"></div>
+
+<script>
+const COLORS = ["#4f8cff", "#f2994a", "#27ae60", "#bb6bd9", "#eb5757", "#2d9cdb", "#d4a017", "#16a085"];
+let data = { groups: [] };
+let search = "";
+const $ = (s) => document.querySelector(s);
+const slug = (s) => s.toLowerCase().normalize("NFKD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) + "-" + Date.now().toString(36);
+const today = () => new Date().toISOString().slice(0, 10);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
+
+async function load() {
+  const r = await fetch("/api/ideas");
+  data = await r.json();
+  render();
+}
+
+async function save(change) {
+  const r = await fetch("/api/ideas", { method: "PUT", headers: { "Content-Type": "application/json", "X-Change": change }, body: JSON.stringify(data) });
+  toast(r.ok ? "Saved" : "Save failed!");
+  render();
+}
+
+function groupOptions(sel) {
+  sel.innerHTML = data.groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
+}
+
+function render() {
+  const board = $("#board");
+  const q = search.toLowerCase();
+  const total = data.groups.reduce((n, g) => n + g.ideas.length, 0);
+  $("#count").textContent = `${total} idea${total === 1 ? "" : "s"} in ${data.groups.length} topic${data.groups.length === 1 ? "" : "s"}`;
+  const keep = $("#quickGroup").value;
+  groupOptions($("#quickGroup"));
+  if (keep) $("#quickGroup").value = keep;
+
+  if (!data.groups.length) { board.innerHTML = `<div class="empty">No topics yet. Click “+ Topic” to start.</div>`; return; }
+  board.innerHTML = data.groups.map((g) => {
+    const ideas = g.ideas.filter((i) => !q || (i.title + " " + (i.notes || "") + " " + g.name).toLowerCase().includes(q));
+    if (q && !ideas.length) return "";
+    return `<section class="group" style="--c:${esc(g.color || "#4f8cff")}">
+      <div class="group-head" data-group="${esc(g.id)}" title="Edit topic">
+        <h2>${esc(g.name)}</h2>${g.note ? `<small>${esc(g.note)}</small>` : ""}
+      </div>
+      <div class="ideas">
+        ${ideas.map((i) => `<div class="idea" data-group="${esc(g.id)}" data-idea="${esc(i.id)}" title="${esc(i.notes)}">${esc(i.title)}</div>`).join("")}
+        <div class="idea add" data-add="${esc(g.id)}" title="Add idea to ${esc(g.name)}">+</div>
+      </div>
+    </section>`;
+  }).join("");
+}
+
+// --- Ideas ---
+let editing = null; // { groupId, ideaId|null }
+function openIdea(groupId, ideaId) {
+  editing = { groupId, ideaId };
+  const f = $("#ideaForm");
+  const g = data.groups.find((x) => x.id === groupId);
+  const i = ideaId ? g.ideas.find((x) => x.id === ideaId) : null;
+  groupOptions(f.group);
+  f.group.value = groupId;
+  f.title.value = i?.title || "";
+  f.notes.value = i?.notes || "";
+  $("#ideaDlgTitle").textContent = i ? "Idea" : `New idea in ${g.name}`;
+  $("#ideaMeta").textContent = i?.created ? `Added ${i.created}` : "";
+  $("#ideaDelete").style.display = i ? "" : "none";
+  $("#ideaDlg").showModal();
+  (i ? f.notes : f.title).focus();
+}
+
+$("#ideaForm").addEventListener("submit", (e) => {
+  const f = e.target;
+  const from = data.groups.find((x) => x.id === editing.groupId);
+  const to = data.groups.find((x) => x.id === f.group.value);
+  let idea;
+  if (editing.ideaId) {
+    idea = from.ideas.find((x) => x.id === editing.ideaId);
+    if (from !== to) { from.ideas.splice(from.ideas.indexOf(idea), 1); to.ideas.push(idea); }
+  } else {
+    idea = { id: slug(f.title.value), created: today() };
+    to.ideas.push(idea);
+  }
+  idea.title = f.title.value.trim();
+  idea.notes = f.notes.value.trim();
+  save(`${editing.ideaId ? "Edit" : "Add"} idea: ${idea.title}`);
+});
+
+$("#ideaDelete").addEventListener("click", () => {
+  const g = data.groups.find((x) => x.id === editing.groupId);
+  const i = g.ideas.find((x) => x.id === editing.ideaId);
+  if (!confirm(`Delete “${i.title}”?`)) return;
+  g.ideas.splice(g.ideas.indexOf(i), 1);
+  $("#ideaDlg").close();
+  save(`Delete idea: ${i.title}`);
+});
+
+// --- Topics ---
+let editingGroup = null;
+function openGroup(groupId) {
+  editingGroup = groupId;
+  const f = $("#groupForm");
+  const g = groupId && data.groups.find((x) => x.id === groupId);
+  f.name.value = g?.name || "";
+  f.note.value = g?.note || "";
+  f.color.value = g?.color || COLORS[data.groups.length % COLORS.length];
+  $("#groupDlgTitle").textContent = g ? "Topic" : "New topic";
+  $("#groupDelete").style.display = g ? "" : "none";
+  $("#groupDlg").showModal();
+  f.name.focus();
+}
+
+$("#groupForm").addEventListener("submit", (e) => {
+  const f = e.target;
+  let g = editingGroup && data.groups.find((x) => x.id === editingGroup);
+  if (!g) { g = { id: slug(f.name.value), ideas: [] }; data.groups.push(g); }
+  g.name = f.name.value.trim();
+  g.note = f.note.value.trim();
+  g.color = f.color.value;
+  save(`${editingGroup ? "Edit" : "Add"} topic: ${g.name}`);
+});
+
+$("#groupDelete").addEventListener("click", () => {
+  const g = data.groups.find((x) => x.id === editingGroup);
+  if (!confirm(`Delete topic “${g.name}” and its ${g.ideas.length} idea(s)?`)) return;
+  data.groups.splice(data.groups.indexOf(g), 1);
+  $("#groupDlg").close();
+  save(`Delete topic: ${g.name}`);
+});
+
+// --- Board clicks, quick add, search ---
+$("#board").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-idea],[data-add],.group-head");
+  if (!el) return;
+  if (el.dataset.add) openIdea(el.dataset.add, null);
+  else if (el.dataset.idea) openIdea(el.dataset.group, el.dataset.idea);
+  else openGroup(el.dataset.group);
+});
+
+$("#quick").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const title = f.title.value.trim();
+  if (!title) return;
+  if (!data.groups.length) data.groups.push({ id: "inbox", name: "Inbox", color: COLORS[0], ideas: [] });
+  const g = data.groups.find((x) => x.id === f.group.value) || data.groups[0];
+  g.ideas.push({ id: slug(title), title, notes: "", created: today() });
+  f.title.value = "";
+  save(`Add idea: ${title}`);
+});
+$("#quick").search.addEventListener("input", (e) => { search = e.target.value; render(); });
+$("#newGroup").addEventListener("click", () => openGroup(null));
+
+load();
+</script>
+</body>
+</html>
