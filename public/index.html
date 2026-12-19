@@ -54,6 +54,21 @@
   #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
     padding: 8px 16px; border-radius: 999px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   #toast.show { opacity: .92; }
+  .app-only { display: none; }
+  body.app .app-only { display: revert; }
+  dialog .help { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+  dialog .help a { color: #4f8cff; }
+  @media (max-width: 520px) {
+    header { padding: 12px 12px 10px; }
+    .quick input[name=title] { flex-basis: 100%; }
+    .quick select { flex: 1 1 0; min-width: 0; }
+    .quick input[name=search] { flex: 1 1 100%; }
+    main { padding: 18px 10px 60px; gap: 18px; }
+    .group { min-width: 0; width: 100%; padding: 22px 14px 26px; border-radius: 56px; }
+    .idea { width: 108px; height: 108px; font-size: 13px; padding: 10px; }
+    .idea:nth-child(3n+2) { width: 96px; height: 96px; }
+    .idea:nth-child(4n+3) { width: 120px; height: 120px; }
+  }
 </style>
 </head>
 <body>
@@ -64,6 +79,7 @@
     <select name="group" id="quickGroup"></select>
     <button>Add</button>
     <button type="button" class="ghost" id="newGroup">+ Topic</button>
+    <button type="button" class="ghost app-only" id="syncBtn" title="Sync with GitHub">Sync</button>
     <input name="search" type="search" placeholder="Search" autocomplete="off">
   </form>
 </header>
@@ -99,6 +115,24 @@
     </div>
   </form>
 </dialog>
+<dialog id="syncDlg">
+  <form method="dialog" id="syncForm">
+    <h3>Sync with GitHub</h3>
+    <p class="help">Ideas are always kept on this phone. To also keep them in <code>ideas.json</code> on GitHub (with every change as a commit, like the desktop app), fill this in.</p>
+    <label>Repository (owner/name)</label><input name="repo" required placeholder="benjaminhabeggerbh/justideas">
+    <label>Branch</label><input name="branch" required value="main">
+    <label>File</label><input name="path" required value="ideas.json">
+    <label>Access token</label><input name="token" type="password" required autocomplete="off" placeholder="github_pat_…">
+    <p class="help">Make a fine-grained token at <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">github.com/settings/personal-access-tokens</a> for this one repository with <b>Contents: Read and write</b>.</p>
+    <div class="meta" id="syncMeta"></div>
+    <div class="row">
+      <button type="button" class="danger" id="syncOff">Turn off</button>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" onclick="this.closest('dialog').close()">Cancel</button>
+      <button value="save">Save</button>
+    </div>
+  </form>
+</dialog>
 <div id="toast"></div>
 
 <script>
@@ -112,17 +146,123 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1800); }
 
+// --- Storage ---
+// On a computer the page talks to server.js. In the Android app (window.IdeaBubblesApp) ideas are kept
+// in the phone's local storage and, when a GitHub token is set, synced to ideas.json in the repo.
+const APP = !!window.IdeaBubblesApp;
+const KEY = { data: "ideas", github: "github", dirty: "ideasDirty" };
+let gh = JSON.parse(localStorage.getItem(KEY.github) || "null"); // { repo, branch, path, token }
+let ghSha = null;
+
+function validate(d) {
+  return !!d && Array.isArray(d.groups) && d.groups.every((g) => g && typeof g.name === "string" && Array.isArray(g.ideas) &&
+    g.ideas.every((i) => i && typeof i.title === "string"));
+}
+
 async function load() {
-  const r = await fetch("/api/ideas");
-  data = await r.json();
+  if (!APP) {
+    const r = await fetch("/api/ideas");
+    data = await r.json();
+    return render();
+  }
+  document.body.classList.add("app");
+  const local = localStorage.getItem(KEY.data);
+  if (local) data = JSON.parse(local);
+  else { data = await (await fetch("ideas.json")).json(); storeLocal(); }
   render();
+  const shared = IdeaBubblesApp.takeSharedText();
+  if (shared) appShare(shared);
+  syncAndReport(false);
 }
 
 async function save(change) {
+  if (APP) {
+    storeLocal();
+    render();
+    if (!gh) return toast("Saved");
+    const pending = localStorage.getItem(KEY.dirty);
+    localStorage.setItem(KEY.dirty, pending ? "Update ideas (several changes from phone)" : change);
+    return syncAndReport(true);
+  }
   const r = await fetch("/api/ideas", { method: "PUT", headers: { "Content-Type": "application/json", "X-Change": change }, body: JSON.stringify(data) });
   toast(r.ok ? "Saved" : "Save failed!");
   render();
 }
+
+function storeLocal() { localStorage.setItem(KEY.data, JSON.stringify(data)); }
+
+const b64encode = (str) => { let bin = ""; for (const b of new TextEncoder().encode(str)) bin += String.fromCharCode(b); return btoa(bin); };
+const b64decode = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64.replace(/\s/g, "")), (c) => c.charCodeAt(0)));
+
+async function ghApi(method, body) {
+  const file = gh.path.split("/").map(encodeURIComponent).join("/");
+  const url = `https://api.github.com/repos/${gh.repo}/contents/${file}` + (method === "GET" ? `?ref=${encodeURIComponent(gh.branch)}` : "");
+  const headers = { Authorization: `Bearer ${gh.token}`, Accept: "application/vnd.github+json" };
+  if (body) headers["Content-Type"] = "application/json";
+  const r = await fetch(url, { method, headers, cache: "no-store", body: body && JSON.stringify(body) });
+  if (!r.ok) throw Object.assign(new Error(`GitHub said ${r.status}`), { status: r.status });
+  return r.json();
+}
+
+async function ghPush(message) {
+  const body = () => ({ message, branch: gh.branch, sha: ghSha || undefined, content: b64encode(JSON.stringify(data, null, 2) + "\n") });
+  let res;
+  try { res = await ghApi("PUT", body()); }
+  catch (e) {
+    if (e.status !== 409 && e.status !== 422) throw e;
+    ghSha = (await ghApi("GET")).sha; // file changed elsewhere: the phone's latest save wins
+    res = await ghApi("PUT", body());
+  }
+  ghSha = res.content.sha;
+}
+
+async function doSync() {
+  if (!gh) return "local";
+  try {
+    const message = localStorage.getItem(KEY.dirty);
+    if (message) {
+      await ghPush(message);
+      if (localStorage.getItem(KEY.dirty) === message) localStorage.removeItem(KEY.dirty);
+      return "pushed";
+    }
+    const file = await ghApi("GET");
+    ghSha = file.sha;
+    const remote = JSON.parse(b64decode(file.content));
+    if (!localStorage.getItem(KEY.dirty) && validate(remote)) { data = remote; storeLocal(); render(); }
+    return "pulled";
+  } catch (e) {
+    if (e.status === 404 && !localStorage.getItem(KEY.dirty)) { localStorage.setItem(KEY.dirty, "Add ideas from phone"); return doSync(); }
+    return "failed: " + e.message;
+  }
+}
+
+// Syncs run one after another, never at the same time.
+let syncQueue = Promise.resolve();
+const sync = () => (syncQueue = syncQueue.then(doSync, doSync));
+
+async function syncAndReport(afterSave) {
+  const result = await sync();
+  if (result.startsWith("failed")) toast(afterSave ? "Saved on phone, will sync later" : `Sync failed (${result.slice(8)})`);
+  else if (afterSave) toast(result === "pushed" ? "Saved and synced" : "Saved");
+}
+
+// Called by the Android app
+window.appResume = () => { if (APP && gh) syncAndReport(false); };
+window.appBack = () => {
+  const open = document.querySelector("dialog[open]");
+  if (open) { open.close(); return true; }
+  if (search) { $("#quick").search.value = search = ""; render(); return true; }
+  return false;
+};
+window.appShare = (text) => {
+  if (!data.groups.length) data.groups.push({ id: "inbox", name: "Inbox", color: COLORS[0], ideas: [] });
+  const [first, ...rest] = text.trim().split("\n");
+  const long = first.length > 80;
+  openIdea($("#quickGroup").value || data.groups[0].id, null, {
+    title: long ? first.slice(0, 77) + "…" : first,
+    notes: (long ? [first, ...rest] : rest).join("\n").trim(),
+  });
+};
 
 function groupOptions(sel) {
   sel.innerHTML = data.groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
@@ -155,15 +295,15 @@ function render() {
 
 // --- Ideas ---
 let editing = null; // { groupId, ideaId|null }
-function openIdea(groupId, ideaId) {
+function openIdea(groupId, ideaId, prefill) {
   editing = { groupId, ideaId };
   const f = $("#ideaForm");
   const g = data.groups.find((x) => x.id === groupId);
   const i = ideaId ? g.ideas.find((x) => x.id === ideaId) : null;
   groupOptions(f.group);
   f.group.value = groupId;
-  f.title.value = i?.title || "";
-  f.notes.value = i?.notes || "";
+  f.title.value = i?.title || prefill?.title || "";
+  f.notes.value = i?.notes || prefill?.notes || "";
   $("#ideaDlgTitle").textContent = i ? "Idea" : `New idea in ${g.name}`;
   $("#ideaMeta").textContent = i?.created ? `Added ${i.created}` : "";
   $("#ideaDelete").style.display = i ? "" : "none";
@@ -252,6 +392,40 @@ $("#quick").addEventListener("submit", (e) => {
 });
 $("#quick").search.addEventListener("input", (e) => { search = e.target.value; render(); });
 $("#newGroup").addEventListener("click", () => openGroup(null));
+
+// --- GitHub sync settings (Android app only) ---
+$("#syncBtn").addEventListener("click", () => {
+  const f = $("#syncForm");
+  f.repo.value = gh?.repo || "benjaminhabeggerbh/justideas";
+  f.branch.value = gh?.branch || "main";
+  f.path.value = gh?.path || "ideas.json";
+  f.token.value = gh?.token || "";
+  $("#syncMeta").textContent = gh ? "Sync is on." : "Sync is off.";
+  $("#syncOff").style.display = gh ? "" : "none";
+  $("#syncDlg").showModal();
+});
+
+$("#syncForm").addEventListener("submit", async (e) => {
+  const f = e.target;
+  const first = !gh;
+  gh = { repo: f.repo.value.trim(), branch: f.branch.value.trim(), path: f.path.value.trim(), token: f.token.value.trim() };
+  ghSha = null;
+  localStorage.setItem(KEY.github, JSON.stringify(gh));
+  if (first && data.groups.some((g) => g.ideas.length) &&
+      !confirm("Load the ideas from GitHub onto this phone?\n\nOK: use GitHub's ideas.\nCancel: upload this phone's ideas to GitHub instead.")) {
+    localStorage.setItem(KEY.dirty, "Upload ideas from phone");
+  }
+  const result = await sync();
+  toast(result.startsWith("failed") ? `Sync failed (${result.slice(8)})` : "Sync is on");
+});
+
+$("#syncOff").addEventListener("click", () => {
+  gh = null; ghSha = null;
+  localStorage.removeItem(KEY.github);
+  localStorage.removeItem(KEY.dirty);
+  $("#syncDlg").close();
+  toast("Sync turned off. Ideas stay on this phone.");
+});
 
 load();
 </script>
