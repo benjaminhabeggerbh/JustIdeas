@@ -27,7 +27,7 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon assembleDebug 2>&1 | tee build.log || {
             # Show the errors on the check itself, so they can be read without opening the log
-            grep -E "^e: |error:|FAILURE|What went wrong|^> |Exception|\.java:[0-9]+" build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E "error:|warning:.*\.java|What went wrong|^> [^T]|^  [A-Z]|Exception|AAPT" build.log | head -10 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
       - name: Name the APK
