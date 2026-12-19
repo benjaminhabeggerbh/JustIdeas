@@ -31,6 +31,8 @@ android {
 }
 
 dependencies {
+    // Keeps the Kotlin standard library parts the AndroidX libraries pull in on one version (no duplicate classes).
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.9.24"))
     implementation("androidx.activity:activity:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")
 }
